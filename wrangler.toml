@@ -1,0 +1,12 @@
+name = "cloud-data"
+compatibility_date = "2025-01-01"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cloud_data_db"
+database_id = "7c95b616-4b5b-457c-b883-d4edc15792f4"
+
+[[r2_buckets]]
+binding = "R2"
+bucket_name = "cloud-data-bucket"
