@@ -72,7 +72,7 @@ const Pbkdf2 = async (password: string, saltB64: string) => {
   const SaltBytes = Uint8Array.from(atob(saltB64), c => c.charCodeAt(0))
   const KeyMat = await crypto.subtle.importKey("raw", Pb(password), "PBKDF2", false, ["deriveBits"])
   const Bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", hash: "SHA-256", salt: SaltBytes, iterations: 310000 },
+    { name: "PBKDF2", hash: "SHA-256", salt: SaltBytes, iterations: 100000 },
     KeyMat,
     256
   )
@@ -141,12 +141,9 @@ App.get("/api/health", c => Json(c, { ok: true }))
 App.post("/api/auth/register", async c => {
   const Body = await c.req.json().catch(() => ({}))
   const Email = String(Body.email || "").trim().toLowerCase()
-  const Username = String(Body.username || "").trim()
   const Password = String(Body.password || "")
-  const PasswordConfirm = String(Body.passwordConfirm || "")
 
-  if (!Email || !Username || Username.length < 3) return Json(c, { ok: false, error: "Invalid", code: "Invalid" }, 400)
-  if (Password.length < 6 || Password !== PasswordConfirm) return Json(c, { ok: false, error: "Invalid", code: "Invalid" }, 400)
+  if (!Email || !Password) return Json(c, { ok: false, error: "Invalid", code: "Invalid" }, 400)
 
   const Exists = await c.env.DB.prepare("SELECT 1 FROM Users WHERE Email=? LIMIT 1").bind(Email).first()
   if (Exists) return Json(c, { ok: false, error: "EmailExists", code: "EmailExists" }, 409)
@@ -156,23 +153,12 @@ App.post("/api/auth/register", async c => {
   const PassHash = await Pbkdf2(Password, Salt)
   const T = NowMs()
 
-  const Code = RandCode6()
-  const CodeHash = await Sha256B64Url(`${Email}|${Code}`)
-  const ExpAt = T + 10 * 60 * 1000
-
   await c.env.DB
     .prepare("INSERT INTO Users(Id, Email, Username, PassHash, Salt, VerifiedAt, VerifyCodeHash, VerifyExpiresAt, CreatedAt) VALUES(?,?,?,?,?,?,?,?,?)")
-    .bind(UserId, Email, Username, PassHash, Salt, null, CodeHash, ExpAt, T)
+    .bind(UserId, Email, Email, PassHash, Salt, T, null, null, T)
     .run()
 
-  try {
-    const { text, html } = MailVerifyTpl(Code)
-    await SendGmail(c.env, Email, "Cloud Data - Verify code", text, html)
-  } catch {
-    return Json(c, { ok: false, error: "MailFail", code: "MailFail" }, 500)
-  }
-
-  return Json(c, { ok: true, needVerify: true })
+  return Json(c, { ok: true })
 })
 
 App.post("/api/auth/request-verify", async c => {
@@ -265,23 +251,14 @@ App.post("/api/auth/login", async c => {
   return Res
 })
 
-App.post("/api/auth/logout", async c => {
-  const Token = ReadCookie(c.req.raw, "Sid")
-  if (Token) await c.env.DB.prepare("DELETE FROM Sessions WHERE Token=?").bind(Token).run()
-  const Res = Json(c, { ok: true })
-  Res.headers.append("Set-Cookie", ClearCookie(c.req.raw, "Sid"))
-  return Res
-})
-
-App.get("/api/me", async c => {
-  const UserId = await AuthUserId(c)
-  if (!UserId) return Json(c, { ok: true, user: null })
+App.get("/api/me", MustAuth, async c => {
+  const UserId = c.get("UserId") as string
   const Row = await c.env.DB
-    .prepare("SELECT Email FROM Users WHERE Id=? LIMIT 1")
+    .prepare("SELECT Email, Username FROM Users WHERE Id=? LIMIT 1")
     .bind(UserId)
-    .first<{ Email: string }>()
-  return Json(c, { ok: true, user: { id: UserId, email: Row?.Email || "" } })
-
+    .first<{ Email: string; Username: string }>()
+  if (!Row) return Json(c, { ok: true, user: null })
+  return Json(c, { ok: true, user: { id: UserId, email: Row.Email, username: Row.Username } })
 })
 
 App.get("/api/notes", MustAuth, async c => {
